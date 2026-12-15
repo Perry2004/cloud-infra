@@ -29,28 +29,17 @@ variable "subdomain_name" {
 }
 
 variable "lightsail_blueprint_id" {
-  description = "Ubuntu blueprint supported by the bootstrap script"
+  description = "Lightsail operating-system blueprint"
   type        = string
   default     = "ubuntu_24_04"
 
   validation {
     condition     = var.lightsail_blueprint_id == "ubuntu_24_04"
-    error_message = "The bootstrap script requires the ubuntu_24_04 blueprint."
+    error_message = "Ubuntu_24_04 is expected."
   }
 }
 
 variable "lightsail_bundle_id" {
   type    = string
   default = "micro_3_0" // 1 GB RAM
-}
-
-variable "sillytavern_version" {
-  description = "Pinned SillyTavern release tag, without a leading v; used on first boot only"
-  type        = string
-  default     = "1.19.0"
-
-  validation {
-    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.sillytavern_version))
-    error_message = "sillytavern_version must be a semantic version without a leading v."
-  }
 }

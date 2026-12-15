@@ -2,9 +2,11 @@
 - [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)
 - [Caddy](https://caddyserver.com/)
 
-## First boot
+## Existing host
 
-Retrieve the generated client key:
+Terraform provisions infrastructure only. It does not install CLIProxyAPI or Caddy.
+
+Retrieve the original client key:
 
 ```sh
 sudo cat /var/lib/cliproxyapi/api-key

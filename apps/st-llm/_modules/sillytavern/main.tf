@@ -5,17 +5,12 @@ resource "aws_lightsail_instance" "sillytavern" {
   bundle_id         = var.lightsail_bundle
   ip_address_type   = "dualstack"
 
-  user_data = templatefile("${path.module}/bootstrap.sh.tftpl", {
-    sillytavern_version = var.sillytavern_version
-    server_hostname     = var.hostname
-  })
-
   tags = {
     Name = var.instance_name
   }
 
   lifecycle {
-    # Bootstrap changes must not replace an instance containing chat history.
+    # Avoid replacing the instance when user_data changes.
     ignore_changes  = [user_data]
     prevent_destroy = true
   }

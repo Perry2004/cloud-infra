@@ -1,9 +1,4 @@
 moved {
-  from = aws_lightsail_instance.proxy
-  to   = module.cli_proxy_api.aws_lightsail_instance.proxy
-}
-
-moved {
   from = aws_lightsail_static_ip.proxy
   to   = module.cli_proxy_api.aws_lightsail_static_ip.proxy
 }

@@ -1,12 +1,11 @@
 variable "instance_name" {
-  description = "Name assigned to the Lightsail instance and static IP"
+  description = "Name assigned to the Lightsail instance."
   type        = string
 }
 
-variable "key_pair_name" {
-  description = "Lightsail SSH key pair name; null uses the default regional key"
+variable "static_ip_name" {
+  description = "Name of the static IPv4 allocation."
   type        = string
-  default     = null
 }
 
 variable "availability_zone" {
@@ -21,11 +20,6 @@ variable "lightsail_blueprint" {
 
 variable "lightsail_bundle" {
   description = "Lightsail compute bundle ID"
-  type        = string
-}
-
-variable "cliproxyapi_version" {
-  description = "Pinned CLIProxyAPI release version without the leading v"
   type        = string
 }
 

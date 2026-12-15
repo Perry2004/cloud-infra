@@ -1,36 +1,30 @@
-resource "aws_lightsail_instance" "proxy" {
+resource "aws_lightsail_instance" "cli_proxy_api" {
   name              = var.instance_name
   availability_zone = var.availability_zone
   blueprint_id      = var.lightsail_blueprint
   bundle_id         = var.lightsail_bundle
   ip_address_type   = "dualstack"
-  key_pair_name     = var.key_pair_name
-
-  user_data = templatefile("${path.module}/bootstrap.sh.tftpl", {
-    cliproxyapi_version = var.cliproxyapi_version
-    server_hostname     = var.hostname
-  })
 
   tags = {
     Name = var.instance_name
   }
 
   lifecycle {
-    ignore_changes = [user_data]
+    prevent_destroy = true
   }
 }
 
 resource "aws_lightsail_static_ip" "proxy" {
-  name = "${var.instance_name}-ipv4"
+  name = var.static_ip_name
 }
 
 resource "aws_lightsail_static_ip_attachment" "proxy" {
   static_ip_name = aws_lightsail_static_ip.proxy.name
-  instance_name  = aws_lightsail_instance.proxy.name
+  instance_name  = aws_lightsail_instance.cli_proxy_api.name
 }
 
 resource "aws_lightsail_instance_public_ports" "proxy" {
-  instance_name = aws_lightsail_instance.proxy.name
+  instance_name = aws_lightsail_instance.cli_proxy_api.name
 
   port_info {
     protocol   = "tcp"
@@ -70,5 +64,5 @@ resource "aws_route53_record" "proxy_ipv6" {
   name    = var.hostname
   type    = "AAAA"
   ttl     = 60
-  records = [aws_lightsail_instance.proxy.ipv6_addresses[0]]
+  records = [aws_lightsail_instance.cli_proxy_api.ipv6_addresses[0]]
 }
