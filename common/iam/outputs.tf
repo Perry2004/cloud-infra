@@ -14,3 +14,8 @@ output "github_oidc_provider_arn" {
   description = "The ARN of the GitHub OIDC provider"
   value       = aws_iam_openid_connect_provider.github.arn
 }
+
+output "github_actions_ansible_role_arn" {
+  description = "ANSIBLE_AWS_ROLE_ARN GHA repo variable."
+  value       = aws_iam_role.github_actions_ansible.arn
+}

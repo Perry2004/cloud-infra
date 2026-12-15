@@ -1,0 +1,23 @@
+---
+minimum_pre_commit_version: "4.4.0"
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint
+        language: unsupported
+        files: ^scripts/
+        entry: uv run --locked --directory scripts/ci ruff check --no-cache ..
+        pass_filenames: false
+      - id: ruff-format
+        name: Ruff format check
+        language: unsupported
+        files: ^scripts/
+        entry: uv run --locked --directory scripts/ci ruff format --check --no-cache ..
+        pass_filenames: false
+      - id: pyright
+        name: Pyright
+        language: unsupported
+        files: ^scripts/
+        entry: uv run --locked --directory scripts/ci pyright ..
+        pass_filenames: false

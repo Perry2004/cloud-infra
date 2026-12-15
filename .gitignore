@@ -5,3 +5,4 @@
 *.tfstate*
 terraform-aws-*
 .terraform.lock.hcl
+.venv

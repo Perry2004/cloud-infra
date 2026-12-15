@@ -1,0 +1,80 @@
+---
+name: Ansible
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Exact opted-in Terraform workspace name
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.5"
+          python-version: "3.14"
+          enable-cache: false
+      - name: Check deployment metadata and CI tooling
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/ci
+        run: |
+          uv sync --project scripts/ci --locked
+          export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
+          yamllint -d '{extends: relaxed, rules: {line-length: disable}}' \
+            .github/workflows/ansible.yml workspace/datasource/workspaces.yml apps/*/_ansible/host_vars/*.yml
+          python scripts/ci/discover_deployments.py
+          ansible-doc ansible.builtin.ping >/dev/null
+
+  ping:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.5"
+          python-version: "3.14"
+          enable-cache: false
+      - name: Resolve the selected workspace
+        id: resolve
+        env:
+          TARGET: ${{ inputs.target }}
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/ci
+        run: |
+          uv sync --project scripts/ci --locked --no-dev
+          deployment=$("$UV_PROJECT_ENVIRONMENT/bin/python" scripts/ci/discover_deployments.py --target="$TARGET")
+          echo "deployment=$deployment" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.ANSIBLE_AWS_ROLE_ARN }}
+          aws-region: ${{ fromJSON(steps.resolve.outputs.deployment).aws_region }}
+          role-duration-seconds: 900
+          retry-max-attempts: 3
+
+      - name: Verify Lightsail SSH and Python
+        env:
+          INSTANCE: ${{ fromJSON(steps.resolve.outputs.deployment).lightsail_instance_name }}
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/ci
+        run: uv run --project scripts/ci --locked --no-dev scripts/ci/run_ansible.py "$INSTANCE"
