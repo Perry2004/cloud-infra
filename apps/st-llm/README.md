@@ -2,12 +2,11 @@
 
 https://github.com/sillytavern/SillyTavern
 
-## First boot and login
+## Existing host
 
-Check with:
+Terraform provisions infrastructure only. It does not install SillyTavern or Caddy.
+
 ```sh
-sudo cloud-init status --wait
-sudo tail -n 80 /var/log/sillytavern-bootstrap.log
 sudo systemctl status sillytavern caddy --no-pager
 ```
 

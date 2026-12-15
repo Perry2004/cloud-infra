@@ -18,16 +18,6 @@ variable "lightsail_bundle" {
   type        = string
 }
 
-variable "sillytavern_version" {
-  description = "Pinned SillyTavern release tag without a leading v"
-  type        = string
-
-  validation {
-    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.sillytavern_version))
-    error_message = "sillytavern_version must be a semantic version without a leading v."
-  }
-}
-
 variable "hostname" {
   description = "Public hostname served by Caddy"
   type        = string

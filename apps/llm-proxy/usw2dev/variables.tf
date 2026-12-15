@@ -35,23 +35,12 @@ variable "lightsail_blueprint_id" {
 }
 
 variable "lightsail_bundle_id" {
-  description = "Lightsail bundle; use micro_3_0 if the Nano instance is memory constrained"
+  description = "Lightsail compute bundle"
   type        = string
-  default     = "nano_3_0"
+  default     = "micro_3_0"
 
   validation {
     condition     = contains(["nano_3_0", "micro_3_0"], var.lightsail_bundle_id)
     error_message = "lightsail_bundle_id must be nano_3_0 or micro_3_0."
-  }
-}
-
-variable "cliproxyapi_version" {
-  description = "Pinned CLIProxyAPI release version without the leading v"
-  type        = string
-  default     = "7.2.113"
-
-  validation {
-    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.cliproxyapi_version))
-    error_message = "cliproxyapi_version must be a semantic version without a leading v."
   }
 }

@@ -5,10 +5,10 @@ output "static_ipv4_address" {
 
 output "ipv6_address" {
   description = "Stable public IPv6 address assigned to the Lightsail instance"
-  value       = aws_lightsail_instance.proxy.ipv6_addresses[0]
+  value       = aws_lightsail_instance.cli_proxy_api.ipv6_addresses[0]
 }
 
 output "instance_username" {
   description = "Default SSH username from the selected Lightsail blueprint"
-  value       = aws_lightsail_instance.proxy.username
+  value       = aws_lightsail_instance.cli_proxy_api.username
 }
