@@ -1,0 +1,39 @@
+---
+name: Scripts
+
+on:
+  pull_request:
+    paths: ["scripts/**"]
+  push:
+    branches: [main]
+    paths: ["scripts/**"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.5"
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: scripts/ci/uv.lock
+      - name: Check Python scripts
+        working-directory: scripts/ci
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/ci
+        run: |
+          uv run --locked ruff check --no-cache ..
+          uv run --locked ruff format --check --no-cache ..
+          uv run --locked pyright ..
