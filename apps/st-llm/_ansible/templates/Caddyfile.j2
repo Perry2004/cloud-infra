@@ -1,0 +1,21 @@
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+{{ deployment.hostname }} {
+	request_body {
+		max_size 50MB
+	}
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 10mb
+			roll_keep 3
+		}
+	}
+	reverse_proxy 127.0.0.1:8000 {
+		header_up X-Real-IP {remote_host}
+		flush_interval -1
+	}
+}

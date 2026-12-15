@@ -1,5 +1,6 @@
-"""Ping one validated Lightsail deployment using temporary SSH credentials."""
+"""Run a fixed operation on one validated Lightsail deployment using temporary SSH credentials."""
 
+import json
 import os
 import re
 import shlex
@@ -12,6 +13,8 @@ from tempfile import TemporaryDirectory
 import boto3
 from botocore.config import Config
 from cryptography.hazmat.primitives import serialization as ssh
+
+from discover_deployments import ROOT, resolve
 
 
 def host_key(host: dict) -> str:
@@ -54,9 +57,12 @@ def write_identity(path: Path, private: str, cert: str | None) -> None:
         path.with_name("key-cert.pub").write_bytes(identity.public_bytes() + b"\n")
 
 
-def ping(instance: str) -> None:
+def run(target: str, operation: str) -> None:
+    deployment = resolve(target, operation)
+    instance = deployment["lightsail_instance_name"]
     client = boto3.client(
         "lightsail",
+        region_name=deployment["aws_region"],
         config=Config(
             connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 3}
         ),
@@ -80,22 +86,30 @@ def ping(instance: str) -> None:
         )
         key = directory / "key"
         write_identity(key, details["privateKey"], details.get("certKey"))
+        # Use the workspace as inventory_hostname so playbook-adjacent host_vars load.
+        inventory = directory / "inventory.yml"
+        inventory.write_text(
+            json.dumps({"all": {"hosts": {target: {"ansible_host": str(ip)}}}})
+        )
+        connection = [
+            "-i",
+            str(inventory),
+            "-u",
+            user,
+            "--private-key",
+            str(key),
+            "--timeout",
+            "10",
+        ]
+        deploy = operation == "deploy"
+        command = (
+            ["ansible-playbook", *connection, str(ROOT / deployment["playbook"])]
+            if deploy
+            else ["ansible", "all", *connection, "-m", "ansible.builtin.ping"]
+        )
         # Do not pass AWS or GitHub credentials through to Ansible or SSH.
-        subprocess.run(
-            [
-                "ansible",
-                "all",
-                "-i",
-                f"{ip},",
-                "-u",
-                user,
-                "--private-key",
-                str(key),
-                "--timeout",
-                "10",
-                "-m",
-                "ansible.builtin.ping",
-            ],
+        result = subprocess.run(
+            command,
             cwd=directory,
             env={
                 "PATH": os.environ["PATH"],
@@ -111,19 +125,29 @@ def ping(instance: str) -> None:
                 ),
             },
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=90,
+            timeout=1000 if deploy else 90,
             check=True,
         )
+        if deploy:
+            # Emit only the numeric recap, never task output or connection details.
+            recap = re.search(
+                rb"(?m)^" + target.encode() + rb"\s+: ok=\d+\s+changed=(\d+)",
+                result.stdout,
+            )
+            if not recap:
+                raise ValueError("Missing play recap")
+            print(f"Ansible deployment succeeded: changed={int(recap[1])}")
+        else:
+            print("Ansible ping succeeded.")
 
 
 if __name__ == "__main__":
     try:
-        ping(sys.argv[1])
+        run(sys.argv[1], sys.argv[2])
     except Exception as error:
         # SystemExit prints just this message, not sensitive SDK or subprocess details.
         raise SystemExit(
-            "Lightsail ping failed; check access, host keys and instance readiness."
+            "Ansible failed; check the selected target, SSH access and service readiness."
         ) from error
-    print("Ansible ping succeeded.")

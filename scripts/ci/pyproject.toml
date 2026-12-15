@@ -10,4 +10,4 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pyright", "ruff", "yamllint"]
+dev = ["ansible-lint", "pyright", "ruff", "yamllint"]

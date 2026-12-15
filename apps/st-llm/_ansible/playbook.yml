@@ -1,0 +1,248 @@
+---
+- name: Run SillyTavern behind Caddy
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    app: /opt/sillytavern
+    config: /etc/sillytavern/config.yaml
+    repo: https://github.com/SillyTavern/SillyTavern.git
+
+  tasks:
+    - name: Ensure system configuration directories exist
+      ansible.builtin.file:
+        { path: "{{ item }}", state: directory, mode: "0755" }
+      loop: [/etc/apt/keyrings, /etc/systemd/journald.conf.d]
+
+    # apt can recreate package lists and write policy-rc.d even in check mode.
+    - name: Install host prerequisites
+      ansible.builtin.apt:
+        name: [acl, ca-certificates, git, tzdata, util-linux]
+        cache_valid_time: 86400
+      when: not ansible_check_mode
+
+    - name: Install repository signing keys
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: /etc/apt/keyrings/{{ item.name }}.asc
+        mode: "0644"
+      loop:
+        - name: nodesource
+          url: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+        - name: caddy
+          url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+      register: keys
+      when: not ansible_check_mode
+
+    - name: Configure signed package sources
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/{{ item.name }}.list
+        content: "deb [signed-by=/etc/apt/keyrings/{{ item.key }}.asc] {{ item.source }} main\n"
+        mode: "0644"
+      loop:
+        - name: nodesource
+          key: nodesource
+          source: https://deb.nodesource.com/node_24.x nodistro
+        - name: caddy-stable
+          key: caddy
+          source: https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version
+      register: sources
+
+    - name: Install the selected Node runtime
+      ansible.builtin.apt:
+        name: "nodejs={{ deployment.node_version }}"
+        update_cache: "{{ keys.changed or sources.changed }}"
+        allow_downgrade: true
+      when: not ansible_check_mode
+      register: node
+      notify: Restart SillyTavern
+
+    - name: Set the system timezone
+      ansible.builtin.file:
+        {
+          src: /usr/share/zoneinfo/America/Vancouver,
+          dest: /etc/localtime,
+          state: link,
+          force: true,
+        }
+
+    - name: Create swap when missing
+      ansible.builtin.shell: |
+        umask 077
+        dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none && mkswap /swapfile
+      args:
+        creates: /swapfile
+
+    - name: Persist swap
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/swapfile\s'
+        line: /swapfile none swap sw 0 0
+      register: swap_fstab
+
+    - name: Start the generated swap unit
+      ansible.builtin.systemd_service:
+        name: swapfile.swap
+        state: started
+        daemon_reload: "{{ swap_fstab.changed }}"
+
+    - name: Bound journal retention
+      ansible.builtin.copy:
+        dest: /etc/systemd/journald.conf.d/sillytavern.conf
+        mode: "0644"
+        content: |
+          [Journal]
+          SystemMaxUse=100M
+          RuntimeMaxUse=50M
+          MaxRetentionSec=7day
+      notify: Restart journald
+
+    - name: Create the service group
+      ansible.builtin.group: { name: sillytavern, system: true }
+
+    - name: Create the service user
+      ansible.builtin.user:
+        name: sillytavern
+        system: true
+        group: sillytavern
+        shell: /usr/sbin/nologin
+        home: /var/lib/sillytavern
+
+    - name: Ensure application and configuration directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: sillytavern
+        group: sillytavern
+        mode: "0750"
+      loop: ["{{ app }}", /etc/sillytavern]
+
+    - name: Install the application as its service user
+      become: true
+      become_user: sillytavern
+      environment:
+        GIT_OPTIONAL_LOCKS: "0"
+      block:
+        # force: false protects tracked edits, not untracked paths added by a later tag.
+        - name: Check out the selected release
+          ansible.builtin.git:
+            repo: "{{ repo }}"
+            dest: "{{ app }}"
+            version: "{{ deployment.version }}"
+            force: false
+            recursive: false
+          register: checkout
+
+        - name: Install production dependencies for this release
+          ansible.builtin.command: npm ci --omit=dev --no-audit --no-fund
+          args:
+            chdir: "{{ app }}"
+            creates: "{{ omit if checkout.changed or node.changed else 'node_modules/.package-lock.json' }}"
+          notify: Restart SillyTavern
+
+    - name: Manage SillyTavern service configuration
+      ansible.builtin.template:
+        src: config.yaml.j2
+        dest: "{{ config }}"
+        owner: sillytavern
+        group: sillytavern
+        mode: "0600"
+      diff: false
+      notify: Restart SillyTavern
+
+    - name: Link the configuration for manual recovery
+      ansible.builtin.file:
+        { src: "{{ config }}", dest: "{{ app }}/config.yaml", state: link }
+
+    - name: Install hardened SillyTavern service
+      ansible.builtin.template:
+        src: sillytavern.service.j2
+        dest: /etc/systemd/system/sillytavern.service
+        mode: "0644"
+      notify: Restart SillyTavern
+
+    - name: Apply service changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Keep SillyTavern running at boot
+      ansible.builtin.systemd_service:
+        { name: sillytavern, enabled: true, state: started }
+
+    - name: Install Caddy
+      ansible.builtin.apt:
+        name: caddy=2.11.9
+        allow_downgrade: true
+        policy_rc_d: 101
+      when: not ansible_check_mode
+      register: caddy_package
+      notify: Reload Caddy
+
+    - name: Provide the Caddy log directory
+      ansible.builtin.file:
+        {
+          path: /var/log/caddy,
+          state: directory,
+          owner: caddy,
+          group: caddy,
+          mode: "0750",
+        }
+
+    # Caddy validation opens this file as root if it does not exist yet.
+    - name: Reserve the access log for Caddy without truncating it
+      ansible.builtin.file:
+        path: /var/log/caddy/access.log
+        state: touch
+        owner: caddy
+        group: caddy
+        mode: "0600"
+        access_time: preserve
+        modification_time: preserve
+
+    - name: Validate the site configuration before publishing it
+      ansible.builtin.template:
+        src: Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: caddy
+        mode: "0640"
+        validate: /usr/bin/caddy validate --adapter caddyfile --config %s
+      diff: false
+      notify: Reload Caddy
+
+    - name: Apply Caddy changes before the external probe
+      ansible.builtin.meta: flush_handlers
+
+    - name: Keep Caddy running at boot
+      ansible.builtin.systemd_service:
+        { name: caddy, enabled: true, state: started }
+
+    - name: Require a public HTTPS Basic challenge from the controller
+      delegate_to: localhost
+      become: false
+      ansible.builtin.uri:
+        url: https://{{ deployment.hostname }}/
+        status_code: 401
+        follow_redirects: none
+        use_netrc: false
+        use_proxy: false
+        timeout: 5
+      check_mode: false
+      register: public_auth
+      until: public_auth.status == 401 and (public_auth.www_authenticate | default('')).startswith('Basic ')
+      retries: 45
+      delay: 4
+      no_log: true
+
+  handlers:
+    - name: Restart journald
+      ansible.builtin.systemd_service:
+        { name: systemd-journald, state: restarted }
+
+    - name: Restart SillyTavern
+      ansible.builtin.systemd_service:
+        { name: sillytavern, daemon_reload: true, state: restarted }
+
+    - name: Reload Caddy
+      ansible.builtin.systemd_service:
+        name: caddy
+        state: "{{ 'restarted' if caddy_package.changed else 'reloaded' }}"
