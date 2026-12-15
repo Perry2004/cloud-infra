@@ -27,7 +27,7 @@ resource "tfe_workspace" "workspaces" {
   queue_all_runs                = false
 
   vcs_repo {
-    identifier     = "Perry2004/aws-infrastructure"
+    identifier     = "Perry2004/cloud-infra"
     oauth_token_id = data.tfe_oauth_client.github.oauth_token_id
     branch         = "" # default branch
   }
