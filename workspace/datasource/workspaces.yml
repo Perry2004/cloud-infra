@@ -13,11 +13,6 @@ workspaces:
     working_directory: "apps/portfolio-website/usw2dev"
     trigger_patterns:
       - "apps/portfolio-website/_modules/**"
-  - name: "cloud-chat-app-usw2dev"
-    description: "Workspace for the infrastructure of the cloud chat app in usw2dev"
-    working_directory: "apps/cloud-chat-app/usw2dev"
-    trigger_patterns:
-      - "apps/cloud-chat-app/_modules/**"
   - name: "gp-news-usw2dev"
     description: "Workspace for the infrastructure of the GP-News app in usw2dev"
     working_directory: "apps/gp-news/usw2dev"
@@ -31,11 +26,6 @@ workspaces:
   - name: "llm-proxy-usw2dev"
     description: "Workspace for the infrastructure of the LLM Proxy in usw2dev"
     working_directory: "apps/llm-proxy/usw2dev"
-    trigger_patterns:
-      - "apps/llm-proxy/_modules/**"
-  - name: "llm-proxy-research-usw2dev"
-    description: "Workspace for the infrastructure of the LLM Proxy in usw2dev"
-    working_directory: "apps/llm-proxy/research-usw2dev"
     trigger_patterns:
       - "apps/llm-proxy/_modules/**"
   - name: "st-llm-usw2dev"
