@@ -1,2 +1,8 @@
 ---
 aws_region: us-west-2
+deployment:
+  hostname: st.perryz.net
+  node_version: 24.24.0-1nodesource1
+  version: 1.19.1
+  extra_import_domains:
+    - www.taverncard.com

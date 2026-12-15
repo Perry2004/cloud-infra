@@ -1,0 +1,29 @@
+[Unit]
+Description=SillyTavern
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+SyslogIdentifier=sillytavern
+Type=simple
+User=sillytavern
+Group=sillytavern
+WorkingDirectory=/opt/sillytavern
+Environment=NODE_ENV=production
+Environment=HOME=/var/lib/sillytavern
+ExecStart=/usr/bin/node /opt/sillytavern/server.js --configPath /etc/sillytavern/config.yaml
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/sillytavern /etc/sillytavern -/opt/sillytavern/public/scripts/extensions/third-party
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

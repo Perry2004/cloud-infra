@@ -3,8 +3,17 @@ name: Ansible
 
 on:
   pull_request:
+  push:
+    branches: [main]
+    paths: ["apps/*/_ansible/**"]
   workflow_dispatch:
     inputs:
+      operation:
+        description: Ping a host or deploy its registered playbook
+        type: choice
+        options: [ping, deploy]
+        default: ping
+        required: true
       target:
         description: Exact opted-in Terraform workspace name
         type: string
@@ -14,36 +23,69 @@ permissions:
   contents: read
 
 jobs:
-  validate:
-    if: github.event_name == 'pull_request'
+  discover:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.select.outputs.targets }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.5"
           python-version: "3.14"
           enable-cache: false
-      - name: Check deployment metadata and CI tooling
+      - name: Select registered deployments
+        id: select
         env:
+          TARGET: ${{ inputs.target }}
+          OPERATION: ${{ inputs.operation }}
+          BEFORE: ${{ github.event.before }}
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/ci
         run: |
           uv sync --project scripts/ci --locked
           export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
+          case "$GITHUB_EVENT_NAME" in
+            push) args=(--changed-since="$BEFORE") ;;
+            workflow_dispatch) args=(--target="$TARGET" --operation="$OPERATION") ;;
+            pull_request) args=() ;;
+            *) exit 1 ;;
+          esac
+          targets=$(python scripts/ci/discover_deployments.py "${args[@]}")
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+      - name: Validate metadata and playbooks without cloud credentials
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          TARGETS: ${{ steps.select.outputs.targets }}
+        run: |
+          export PATH="$RUNNER_TEMP/ci/bin:$PATH"
           yamllint -d '{extends: relaxed, rules: {line-length: disable}}' \
             .github/workflows/ansible.yml workspace/datasource/workspaces.yml apps/*/_ansible/host_vars/*.yml
-          python scripts/ci/discover_deployments.py
           ansible-doc ansible.builtin.ping >/dev/null
+          echo "$TARGETS" | jq -r '.[] | select(.playbook) | [.target, .playbook] | @tsv' |
+            while read -r target playbook; do
+              ansible-playbook --syntax-check -i "$target," "$playbook"
+              ansible-lint --offline "$playbook"
+            done
 
-  ping:
+  connect:
+    needs: discover
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main' && github.ref_protected
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
+      github.ref == 'refs/heads/main' && github.ref_protected && needs.discover.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.discover.outputs.targets) }}
+    concurrency:
+      group: ansible-${{ matrix.target }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -56,25 +98,19 @@ jobs:
           version: "0.13.5"
           python-version: "3.14"
           enable-cache: false
-      - name: Resolve the selected workspace
-        id: resolve
+      - name: Install locked runtime before obtaining credentials
         env:
-          TARGET: ${{ inputs.target }}
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/ci
-        run: |
-          uv sync --project scripts/ci --locked --no-dev
-          deployment=$("$UV_PROJECT_ENVIRONMENT/bin/python" scripts/ci/discover_deployments.py --target="$TARGET")
-          echo "deployment=$deployment" >> "$GITHUB_OUTPUT"
-
+        run: uv sync --project scripts/ci --locked --no-dev
       - uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           role-to-assume: ${{ vars.ANSIBLE_AWS_ROLE_ARN }}
-          aws-region: ${{ fromJSON(steps.resolve.outputs.deployment).aws_region }}
+          aws-region: ${{ matrix.aws_region }}
           role-duration-seconds: 900
           retry-max-attempts: 3
-
-      - name: Verify Lightsail SSH and Python
+      - name: Run Ansible
         env:
-          INSTANCE: ${{ fromJSON(steps.resolve.outputs.deployment).lightsail_instance_name }}
+          TARGET: ${{ matrix.target }}
+          OPERATION: ${{ github.event_name == 'push' && 'deploy' || inputs.operation }}
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/ci
-        run: uv run --project scripts/ci --locked --no-dev scripts/ci/run_ansible.py "$INSTANCE"
+        run: uv run --project scripts/ci --locked --no-dev --offline scripts/ci/run_ansible.py "$TARGET" "$OPERATION"

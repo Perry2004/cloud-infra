@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -64,30 +65,100 @@ def discover():
         metadata = read_yaml(path)
         region = metadata.get("aws_region")
         instance = metadata.get("lightsail_instance_name", name)
+        playbook = path.parent.parent / "playbook.yml"
+        if playbook.is_symlink() or (playbook.exists() and not playbook.is_file()):
+            raise ValueError(f"invalid playbook: {playbook}")
         if (
-            metadata.keys() - {"aws_region", "lightsail_instance_name"}
-            or region != "us-west-2"
+            not isinstance(metadata.pop("deployment", {}), dict)
+            or metadata.keys() - {"aws_region", "lightsail_instance_name"}
+            or not isinstance(region, str)
+            or len(region) > 63
+            or not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[1-9][0-9]*", region)
             or not isinstance(instance, str)
             or not re.fullmatch(NAME, instance)
-            or instance in instances
+            or (region, instance) in instances
         ):
             raise ValueError(f"invalid metadata or duplicate instance: {path}")
-        instances.add(instance)
-        deployments[name] = {"aws_region": region, "lightsail_instance_name": instance}
+        instances.add((region, instance))
+        deployments[name] = {
+            "target": name,
+            "aws_region": region,
+            "lightsail_instance_name": instance,
+            "playbook": str(playbook.relative_to(ROOT)) if playbook.is_file() else None,
+        }
 
     if hosts or not deployments:
         raise ValueError(f"unmatched host files or no deployments: {sorted(hosts)}")
     return deployments
 
 
+def resolve(target: str, operation: str):
+    item = discover().get(target)
+    if item is None or operation not in ("ping", "deploy"):
+        raise ValueError("unknown deployment or operation")
+    if operation == "deploy" and not item["playbook"]:
+        raise ValueError("this workspace is ping-only")
+    return item
+
+
+def affected(before: str):
+    if not re.fullmatch(r"[0-9a-f]{40}", before):
+        raise ValueError("invalid base revision")
+    diff = subprocess.check_output(
+        [
+            "git",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            before,
+            "HEAD",
+            "--",
+            "apps",
+        ],
+        cwd=ROOT,
+    )
+    paths = {Path(name.decode()) for name in diff.split(b"\0") if name}
+    selected = []
+    for name, item in discover().items():
+        if not item["playbook"]:
+            continue
+        base = Path(item["playbook"]).parent
+        # Shared files affect the whole service; host_vars affect just their workspace.
+        if any(
+            path == base / "host_vars" / f"{name}.yml"
+            or (
+                path.is_relative_to(base)
+                and not path.is_relative_to(base / "host_vars")
+            )
+            for path in paths
+        ):
+            selected.append(item)
+    return selected
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target")
-    target = parser.parse_args().target
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--target")
+    selection.add_argument("--changed-since")
+    parser.add_argument("--operation", choices=["ping", "deploy"], default="ping")
+    args = parser.parse_args()
     try:
-        deployments = discover()
-    except (OSError, TypeError, ValueError, yaml.YAMLError) as error:
+        if args.target is not None:
+            targets = [resolve(args.target, args.operation)]
+        elif args.changed_since is not None:
+            targets = affected(args.changed_since)
+        elif args.operation == "deploy":
+            parser.error("deploy requires a target")
+        else:
+            targets = list(discover().values())
+        print(json.dumps(targets))
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        TypeError,
+        ValueError,
+        yaml.YAMLError,
+    ) as error:
         parser.error(str(error))
-    if target is not None and target not in deployments:
-        parser.error("unknown deployment")
-    print(json.dumps(deployments if target is None else deployments[target]))
