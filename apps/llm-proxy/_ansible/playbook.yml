@@ -20,7 +20,7 @@
   tasks:
     - name: Install host prerequisites
       ansible.builtin.apt:
-        name: [acl, ca-certificates, tzdata, unzip, util-linux]
+        name: [acl, ca-certificates, python3-yaml, tzdata, unzip, util-linux]
         cache_valid_time: 86400
       when: not ansible_check_mode
 
@@ -40,39 +40,103 @@
       args:
         creates: /etc/cliproxyapi
 
-    # Generate the guard on the host and publish the complete 0600 file without overwriting.
-    - name: Seed missing CPA configuration with an unused native guard
+    # Only the public settings travel over Ansible; CPA owns the rest on the host.
+    - name: Apply CPA settings and initialize the native guard on first install
       become: true
       become_user: cliproxy
       ansible.builtin.command:
-        creates: /etc/cliproxyapi/config.yaml
         argv:
           - /usr/bin/python3
           - -I
           - -c
           - |
-            import os, secrets, sys, tempfile
-            with tempfile.NamedTemporaryFile(mode='w', dir='/etc/cliproxyapi') as seed:
-                seed.write(sys.stdin.read())
-                seed.write(f'\naccess:\n  api-keys: ["{secrets.token_hex(32)}"]\n')
-                seed.flush()
-                os.link(seed.name, '/etc/cliproxyapi/config.yaml')
-        stdin: |
-          config-version: 8
-          server: {host: 127.0.0.1, port: 8317}
-          oauth: {auth-dir: /var/lib/cliproxyapi/auth}
-          observability:
-            logs: {request-log: true}
-          plugins:
-            enabled: true
-            dir: "{{ plugins }}"
-            configs:
-              cpa-key-policy:
-                enabled: true
-                store:
-                  version: "{{ deployment.key_policy_version }}"
-                  release-tag: "v{{ deployment.key_policy_version }}"
+            import os, secrets, sys, tempfile, yaml
+            from pathlib import Path
+
+            # Parser errors can contain private lines. Never return their text.
+            sys.excepthook = lambda kind, error, traceback: print(kind.__name__, file=sys.stderr)
+            path = Path('/etc/cliproxyapi/config.yaml')
+            desired = yaml.safe_load(sys.stdin)
+            original = path.read_bytes() if path.exists() else None
+            current = yaml.safe_load(original) if original is not None else {}
+
+            def keep(source, target, *names):
+                for name in names:
+                    if name in source:
+                        target[name] = source[name]
+
+            if original is None:
+                desired['access'] = {'api-keys': [secrets.token_hex(32)]}
+            else:
+                guards = current['access']['api-keys']
+                if not guards or not isinstance(guards, list) or not all(isinstance(k, str) and k for k in guards):
+                    raise ValueError('Invalid native guard')
+                desired['access'] = {'api-keys': guards}
+                keep(current.get('server', {}), desired['server'], 'server-id', 'github-token')
+                keep(current.get('management', {}), desired['management'], 'secret-key')
+                oauth = current.get('oauth', {}).get('providers', {})
+                if 'google-ultra' in oauth:
+                    desired['oauth']['providers']['google-ultra'] = oauth['google-ultra']
+                plugins = current.get('plugins', {})
+                keep(plugins, desired['plugins'], 'store-auth', 'auth-revision')
+                configs = plugins.get('configs', {})
+                if configs.keys() - {'cpa-key-policy'}:
+                    raise ValueError('Unrecognized plugin')
+                keep(configs.get('cpa-key-policy', {}), desired['plugins']['configs']['cpa-key-policy'],
+                     'keys', 'aliases', 'classify', 'usage')
+
+            # Do not enable a credential-free upstream or reassign another provider's keys.
+            providers = current.get('api-keys', {})
+            entries = providers.get('openai-compatibility', [])
+            router = desired['api-keys']['openai-compatibility'][0]
+            if providers.keys() - {'openai-compatibility'} or len(entries) > 1:
+                raise ValueError('Unrecognized provider')
+            if entries:
+                if entries[0]['name'] != router['name'] or not entries[0].get('keys'):
+                    raise ValueError('Unrecognized provider credentials')
+                keep(entries[0], router, 'keys', 'models', 'headers')
+            else:
+                del desired['api-keys']
+
+            # Refuse unexpected credentials rather than silently deleting them as drift.
+            def check_removed(old, new):
+                if isinstance(old, dict):
+                    for key, value in old.items():
+                        if key not in new and key.lower().endswith((
+                            'secret', 'token', 'password', 'key', 'keys', 'proxy-url', 'credential', 'headers'
+                        )):
+                            raise ValueError('Unmanaged credential setting')
+                        check_removed(value, new.get(key, {}))
+                elif isinstance(old, list):
+                    for index, value in enumerate(old):
+                        check_removed(value, new[index] if isinstance(new, list) and index < len(new) else {})
+
+            check_removed(current, desired)
+            before = yaml.safe_dump(current)
+            if before == yaml.safe_dump(desired):
+                sys.exit(0)
+            # Reject ambiguous YAML scalars that would change spelling on a rewrite.
+            if original is not None and yaml.load(original, Loader=yaml.BaseLoader) != yaml.load(before, Loader=yaml.BaseLoader):
+                raise ValueError('Lossy YAML conversion')
+            if sys.argv[1] == 'apply':
+                with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+                    tmp = Path(directory) / path.name
+                    tmp.write_text(yaml.safe_dump(desired, sort_keys=False))
+                    tmp.chmod(0o600)
+                    if original is None:
+                        os.link(tmp, path)
+                    elif path.read_bytes() == original:
+                        os.replace(tmp, path)
+                    else:
+                        raise RuntimeError('Concurrent edit')
+            print('changed')
+          - "{{ 'check' if ansible_check_mode else 'apply' }}"
+        stdin: "{{ lookup('ansible.builtin.template', 'config.yaml.j2') }}"
+      check_mode: false
+      register: cpa_config
+      changed_when: cpa_config.stdout == 'changed'
       no_log: true
+      diff: false
       notify: Restart CLIProxyAPI
 
     - name: Create system and release directories
@@ -246,7 +310,7 @@
       register: caddy_package
       notify: Reload Caddy
 
-    - name: Validate the site with its host-local header before publishing
+    - name: Validate the Caddy site before publishing
       ansible.builtin.template:
         src: Caddyfile.j2
         dest: /etc/caddy/Caddyfile
@@ -279,6 +343,15 @@
       delay: 4
       check_mode: false
       no_log: true
+
+    - name: Remove obsolete Caddy management and model files after the HTTPS check
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/caddy/antigravity-management-header.caddy
+        - /etc/caddy/antigravity-models.json.tmpl
+      diff: false
 
   handlers:
     - name: Restart journald
