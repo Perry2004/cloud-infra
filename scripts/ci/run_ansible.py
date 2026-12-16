@@ -108,12 +108,18 @@ def run(target: str, operation: str) -> None:
             else ["ansible", "all", *connection, "-m", "ansible.builtin.ping"]
         )
         # Do not pass AWS or GitHub credentials through to Ansible or SSH.
-        result = subprocess.run(
+        subprocess.run(
             command,
             cwd=directory,
             env={
                 "PATH": os.environ["PATH"],
                 "HOME": tmp,
+                "PYTHONUNBUFFERED": "1",
+                # no_log hides results, but exceptions can still quote private values.
+                # Route failures to discarded stderr; the task and recap stay on stdout.
+                "ANSIBLE_NO_LOG": "true",
+                "ANSIBLE_DISPLAY_FAILED_STDERR": "true",
+                "ANSIBLE_HOST_PATTERN_MISMATCH": "error",
                 "ANSIBLE_INVENTORY_UNPARSED_FAILED": "true",
                 "ANSIBLE_HOST_KEY_CHECKING": "true",
                 "ANSIBLE_PIPELINING": "true",
@@ -125,21 +131,12 @@ def run(target: str, operation: str) -> None:
                 ),
             },
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
+            stdout=None if deploy else subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=1000 if deploy else 90,
             check=True,
         )
-        if deploy:
-            # Emit only the numeric recap, never task output or connection details.
-            recap = re.search(
-                rb"(?m)^" + target.encode() + rb"\s+: ok=\d+\s+changed=(\d+)",
-                result.stdout,
-            )
-            if not recap:
-                raise ValueError("Missing play recap")
-            print(f"Ansible deployment succeeded: changed={int(recap[1])}")
-        else:
+        if not deploy:
             print("Ansible ping succeeded.")
 
 
