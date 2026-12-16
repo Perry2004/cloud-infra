@@ -1,0 +1,275 @@
+---
+- name: Run CLIProxyAPI behind Caddy
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    releases:
+      - url: https://github.com/router-for-me/CLIProxyAPI/releases/download/v{{ deployment.version }}
+        archive: CLIProxyAPI_{{ deployment.version }}_linux_amd64.tar.gz
+        member: cli-proxy-api
+      - url: https://github.com/Perry2004/cpa-plugin-key-policy/releases/download/v{{ deployment.key_policy_release }}
+        archive: cpa-key-policy_{{ deployment.key_policy_release }}_linux_amd64.zip
+        member: cpa-key-policy.so
+    plugins: /var/lib/cliproxyapi/plugins
+    cache: /var/cache/cliproxyapi
+
+  tasks:
+    - name: Install host prerequisites
+      ansible.builtin.apt:
+        name: [acl, ca-certificates, tzdata, unzip, util-linux]
+        cache_valid_time: 86400
+      when: not ansible_check_mode
+
+    - name: Create the service group
+      ansible.builtin.group: { name: cliproxy, system: true }
+
+    - name: Create the service user
+      ansible.builtin.user:
+        name: cliproxy
+        system: true
+        group: cliproxy
+        shell: /usr/sbin/nologin
+        home: /var/lib/cliproxyapi
+
+    - name: Create the private config directory if absent
+      ansible.builtin.command: /usr/bin/install -d -m 0700 -o cliproxy -g cliproxy /etc/cliproxyapi
+      args:
+        creates: /etc/cliproxyapi
+
+    # Generate the guard on the host and publish the complete 0600 file without overwriting.
+    - name: Seed missing CPA configuration with an unused native guard
+      become: true
+      become_user: cliproxy
+      ansible.builtin.command:
+        creates: /etc/cliproxyapi/config.yaml
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - |
+            import os, secrets, sys, tempfile
+            with tempfile.NamedTemporaryFile(mode='w', dir='/etc/cliproxyapi') as seed:
+                seed.write(sys.stdin.read())
+                seed.write(f'\naccess:\n  api-keys: ["{secrets.token_hex(32)}"]\n')
+                seed.flush()
+                os.link(seed.name, '/etc/cliproxyapi/config.yaml')
+        stdin: |
+          config-version: 8
+          server: {host: 127.0.0.1, port: 8317}
+          oauth: {auth-dir: /var/lib/cliproxyapi/auth}
+          observability:
+            logs: {request-log: true}
+          plugins:
+            enabled: true
+            dir: "{{ plugins }}"
+            configs:
+              cpa-key-policy:
+                enabled: true
+                store:
+                  version: "{{ deployment.key_policy_version }}"
+                  release-tag: "v{{ deployment.key_policy_version }}"
+      no_log: true
+      notify: Restart CLIProxyAPI
+
+    - name: Create system and release directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/apt/keyrings
+        - /etc/systemd/journald.conf.d
+        - /etc/systemd/system/cliproxyapi.service.d
+        - /opt/cliproxyapi
+        - "{{ cache }}"
+
+    - name: Use UTC for scheduled maintenance
+      ansible.builtin.file:
+        { src: /usr/share/zoneinfo/Etc/UTC, dest: /etc/localtime, state: link, force: true }
+
+    - name: Create swap when missing
+      ansible.builtin.shell: |
+        umask 077
+        dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none && mkswap /swapfile
+      args:
+        creates: /swapfile
+
+    - name: Persist swap
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/swapfile\s'
+        line: /swapfile none swap sw 0 0
+      register: swap_fstab
+
+    - name: Start the generated swap unit
+      ansible.builtin.systemd_service:
+        name: swapfile.swap
+        state: started
+        daemon_reload: "{{ swap_fstab.changed }}"
+
+    - name: Mask firmware updates on the small VM
+      ansible.builtin.systemd_service: { name: fwupd.service, masked: true }
+
+    - name: Bound journal retention
+      ansible.builtin.copy:
+        dest: /etc/systemd/journald.conf.d/cliproxyapi.conf
+        mode: "0600"
+        content: |
+          [Journal]
+          SystemMaxUse=100M
+          RuntimeMaxUse=50M
+          MaxRetentionSec=7day
+      notify: Restart journald
+
+    - name: Download CPA and the custom plugin with their published checksums
+      ansible.builtin.get_url:
+        url: "{{ item.url }}/{{ item.archive }}"
+        checksum: "sha256:{{ item.url }}/checksums.txt"
+        dest: "{{ cache }}/{{ item.archive }}"
+        mode: "0644"
+        timeout: 60
+      loop: "{{ releases }}"
+      when: not ansible_check_mode
+
+    - name: Extract the executable and library into the cache
+      ansible.builtin.unarchive:
+        src: "{{ cache }}/{{ item.archive }}"
+        dest: "{{ cache }}"
+        remote_src: true
+        include: ["{{ item.member }}"]
+        owner: root
+        group: root
+      loop: "{{ releases }}"
+      when: not ansible_check_mode
+
+    - name: Create the plugin directory
+      become: true
+      become_user: cliproxy
+      ansible.builtin.file:
+        path: "{{ plugins }}/linux/amd64"
+        state: directory
+        mode: "0750"
+
+    # CPA selects the filename by store.version, not the fork's release tag.
+    - name: Install key policy under its runtime version
+      become: true
+      become_user: cliproxy
+      ansible.builtin.copy:
+        src: "{{ cache }}/cpa-key-policy.so"
+        dest: "{{ plugins }}/linux/amd64/cpa-key-policy-v{{ deployment.key_policy_version }}.so"
+        remote_src: true
+        mode: "0644"
+      when: not ansible_check_mode
+      notify: Restart CLIProxyAPI
+
+    - name: Replace the running executable atomically
+      ansible.builtin.copy:
+        src: "{{ cache }}/cli-proxy-api"
+        dest: /opt/cliproxyapi/cli-proxy-api
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      when: not ansible_check_mode
+      notify: Restart CLIProxyAPI
+
+    - name: Set the Go memory limit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/cliproxyapi.service.d/memory.conf
+        mode: "0644"
+        content: |
+          [Service]
+          Environment=GOMEMLIMIT=600MiB
+      notify: Restart CLIProxyAPI
+
+    - name: Install the native service
+      ansible.builtin.template:
+        src: cliproxyapi.service.j2
+        dest: /etc/systemd/system/cliproxyapi.service
+        mode: "0600"
+      notify: Restart CLIProxyAPI
+
+    - name: Install daily request log cleanup
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: /etc/systemd/system/{{ item }}
+        mode: "0644"
+      loop: [cliproxyapi-log-cleanup.service, cliproxyapi-log-cleanup.timer]
+      notify: Restart cleanup timer
+
+    - name: Install the Caddy signing key
+      ansible.builtin.get_url:
+        url: https://dl.cloudsmith.io/public/caddy/stable/gpg.key
+        dest: /etc/apt/keyrings/caddy.asc
+        mode: "0644"
+      when: not ansible_check_mode
+      register: caddy_key
+
+    - name: Configure the signed Caddy repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/caddy-stable.list
+        content: >
+          deb [signed-by=/etc/apt/keyrings/caddy.asc] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main
+        mode: "0644"
+      register: caddy_source
+
+    - name: Install Caddy without starting a default site
+      ansible.builtin.apt:
+        name: "caddy={{ deployment.caddy_version }}"
+        update_cache: "{{ caddy_key.changed or caddy_source.changed }}"
+        policy_rc_d: 101
+      when: not ansible_check_mode
+      register: caddy_package
+      notify: Reload Caddy
+
+    - name: Validate the site with its host-local header before publishing
+      ansible.builtin.template:
+        src: Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: root
+        mode: "0644"
+        validate: /usr/bin/caddy validate --adapter caddyfile --config %s
+      diff: false
+      no_log: true
+      notify: Reload Caddy
+
+    - name: Apply service changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Keep services and maintenance running at boot
+      ansible.builtin.systemd_service: { name: "{{ item }}", enabled: true, state: started }
+      loop: [cliproxyapi.service, cliproxyapi-log-cleanup.timer, caddy.service]
+
+    - name: Require an anonymous HTTPS challenge
+      delegate_to: localhost
+      become: false
+      ansible.builtin.uri:
+        url: https://{{ deployment.hostname }}/v1/models
+        status_code: 401
+        follow_redirects: none
+        use_netrc: false
+        use_proxy: false
+        timeout: 5
+      retries: 30
+      delay: 4
+      check_mode: false
+      no_log: true
+
+  handlers:
+    - name: Restart journald
+      ansible.builtin.systemd_service: { name: systemd-journald, state: restarted }
+
+    - name: Restart CLIProxyAPI
+      ansible.builtin.systemd_service: { name: cliproxyapi, daemon_reload: true, state: restarted }
+
+    - name: Restart cleanup timer
+      ansible.builtin.systemd_service: { name: cliproxyapi-log-cleanup.timer, daemon_reload: true, state: restarted }
+
+    - name: Reload Caddy
+      ansible.builtin.systemd_service:
+        name: caddy
+        state: "{{ 'restarted' if caddy_package.changed else 'reloaded' }}"
