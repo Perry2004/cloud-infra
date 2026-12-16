@@ -6,4 +6,5 @@ deployment:
   version: "8.1.22"
   key_policy_release: "0.6.0-pyz.1"
   key_policy_version: "0.6.0"
+  quota_exporter_version: "0.1.0"
   caddy_version: "2.11.9"

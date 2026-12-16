@@ -6,11 +6,14 @@
   vars:
     releases:
       - url: https://github.com/router-for-me/CLIProxyAPI/releases/download/v{{ deployment.version }}
-        archive: CLIProxyAPI_{{ deployment.version }}_linux_amd64.tar.gz
+        asset: CLIProxyAPI_{{ deployment.version }}_linux_amd64.tar.gz
         member: cli-proxy-api
       - url: https://github.com/Perry2004/cpa-plugin-key-policy/releases/download/v{{ deployment.key_policy_release }}
-        archive: cpa-key-policy_{{ deployment.key_policy_release }}_linux_amd64.zip
+        asset: cpa-key-policy_{{ deployment.key_policy_release }}_linux_amd64.zip
         member: cpa-key-policy.so
+      - url: https://github.com/Perry2004/cpa-quota-exporter/releases/download/{{ deployment.quota_exporter_version }}
+        asset: "{{ quota_exporter_asset }}"
+    quota_exporter_asset: cpa-quota-exporter-{{ deployment.quota_exporter_version }}-linux-amd64
     plugins: /var/lib/cliproxyapi/plugins
     cache: /var/cache/cliproxyapi
 
@@ -124,11 +127,11 @@
           MaxRetentionSec=7day
       notify: Restart journald
 
-    - name: Download CPA and the custom plugin with their published checksums
+    - name: Download release assets with their published checksums
       ansible.builtin.get_url:
-        url: "{{ item.url }}/{{ item.archive }}"
+        url: "{{ item.url }}/{{ item.asset }}"
         checksum: "sha256:{{ item.url }}/checksums.txt"
-        dest: "{{ cache }}/{{ item.archive }}"
+        dest: "{{ cache }}/{{ item.asset }}"
         mode: "0644"
         timeout: 60
       loop: "{{ releases }}"
@@ -136,14 +139,14 @@
 
     - name: Extract the executable and library into the cache
       ansible.builtin.unarchive:
-        src: "{{ cache }}/{{ item.archive }}"
+        src: "{{ cache }}/{{ item.asset }}"
         dest: "{{ cache }}"
         remote_src: true
         include: ["{{ item.member }}"]
         owner: root
         group: root
       loop: "{{ releases }}"
-      when: not ansible_check_mode
+      when: not ansible_check_mode and item.member is defined
 
     - name: Create the plugin directory
       become: true
@@ -191,6 +194,24 @@
         dest: /etc/systemd/system/cliproxyapi.service
         mode: "0600"
       notify: Restart CLIProxyAPI
+
+    - name: Install the quota exporter binary
+      ansible.builtin.copy:
+        src: "{{ cache }}/{{ quota_exporter_asset }}"
+        dest: /usr/local/bin/cpa-quota-exporter
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0755"
+      when: not ansible_check_mode
+      notify: Restart quota exporter
+
+    - name: Install the quota exporter service
+      ansible.builtin.template:
+        src: cpa-quota-exporter.service.j2
+        dest: /etc/systemd/system/cpa-quota-exporter.service
+        mode: "0644"
+      notify: Restart quota exporter
 
     - name: Install daily request log cleanup
       ansible.builtin.template:
@@ -242,7 +263,7 @@
 
     - name: Keep services and maintenance running at boot
       ansible.builtin.systemd_service: { name: "{{ item }}", enabled: true, state: started }
-      loop: [cliproxyapi.service, cliproxyapi-log-cleanup.timer, caddy.service]
+      loop: [cliproxyapi.service, cpa-quota-exporter.service, cliproxyapi-log-cleanup.timer, caddy.service]
 
     - name: Require an anonymous HTTPS challenge
       delegate_to: localhost
@@ -265,6 +286,9 @@
 
     - name: Restart CLIProxyAPI
       ansible.builtin.systemd_service: { name: cliproxyapi, daemon_reload: true, state: restarted }
+
+    - name: Restart quota exporter
+      ansible.builtin.systemd_service: { name: cpa-quota-exporter, daemon_reload: true, state: restarted }
 
     - name: Restart cleanup timer
       ansible.builtin.systemd_service: { name: cliproxyapi-log-cleanup.timer, daemon_reload: true, state: restarted }
