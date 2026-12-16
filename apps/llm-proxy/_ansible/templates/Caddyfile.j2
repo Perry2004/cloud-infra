@@ -5,43 +5,6 @@
 }
 
 {{ deployment.hostname }} {
-	handle_path /antigravity/* {
-		@antigravity_catalog {
-			method GET
-			path /v1beta/models
-		}
-		handle @antigravity_catalog {
-			route {
-				forward_auth 127.0.0.1:8317 {
-					uri /v1/models
-				}
-				vars catalog_hop active
-				request_header -*
-				rewrite * /v0/management/plugins/cpa-key-policy/antigravity-models?
-				header Cache-Control "no-store"
-				header Content-Type "application/json"
-				reverse_proxy 127.0.0.1:8317 {
-					header_up Host 127.0.0.1:8317
-					header_up -X-Forwarded-*
-					import /etc/caddy/antigravity-management-header.caddy
-					@ok status 200
-					handle_response @ok {
-						copy_response
-					}
-					handle_response {
-						respond `{"error":"catalog unavailable"}` 503
-					}
-				}
-			}
-		}
-		@antigravity_api path /v1 /v1/* /v1beta /v1beta/*
-		handle @antigravity_api {
-			reverse_proxy 127.0.0.1:8317
-		}
-		handle {
-			respond 404
-		}
-	}
 	handle /metrics {
 		reverse_proxy 127.0.0.1:9108
 	}
@@ -51,13 +14,5 @@
 	}
 	handle {
 		respond 404
-	}
-	handle_errors {
-		@catalog_failure vars catalog_hop active
-		handle @catalog_failure {
-			header Cache-Control "no-store"
-			header Content-Type "application/json"
-			respond `{"error":"catalog unavailable"}` 503
-		}
 	}
 }
