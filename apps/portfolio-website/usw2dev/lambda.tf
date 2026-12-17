@@ -4,11 +4,16 @@ resource "aws_ecr_repository" "lambda_container_repo" {
   image_tag_mutability = "MUTABLE"
 }
 
+data "aws_ecr_image" "pexels_image_scraper" {
+  repository_name = aws_ecr_repository.lambda_container_repo.name
+  image_tag       = "latest"
+}
+
 resource "aws_lambda_function" "pexels_image_scraper" {
   function_name = "${var.project_name}-pexels-image-scraper"
   role          = aws_iam_role.pexels_image_scraper_lambda_exec.arn
   package_type  = "Image"
-  image_uri     = "${aws_ecr_repository.lambda_container_repo.repository_url}:latest"
+  image_uri     = "${aws_ecr_repository.lambda_container_repo.repository_url}@${data.aws_ecr_image.pexels_image_scraper.image_digest}"
 
   memory_size = 1024
   timeout     = 60
