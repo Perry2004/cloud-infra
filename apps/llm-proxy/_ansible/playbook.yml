@@ -85,18 +85,40 @@
                 keep(configs.get('cpa-key-policy', {}), desired['plugins']['configs']['cpa-key-policy'],
                      'keys', 'aliases', 'classify', 'usage')
 
-            # Do not enable a credential-free upstream or reassign another provider's keys.
-            providers = current.get('api-keys', {})
-            entries = providers.get('openai-compatibility', [])
-            router = desired['api-keys']['openai-compatibility'][0]
-            if providers.keys() - {'openai-compatibility'} or len(entries) > 1:
-                raise ValueError('Unrecognized provider')
-            if entries:
-                if entries[0]['name'] != router['name'] or not entries[0].get('keys'):
-                    raise ValueError('Unrecognized provider credentials')
-                keep(entries[0], router, 'keys', 'models', 'headers')
-            else:
-                del desired['api-keys']
+            # Provider declarations are partial overrides, not a replacement list.
+            def overlay(existing, override):
+                if not isinstance(existing, dict) or not isinstance(override, dict):
+                    return override
+                return {**existing, **{k: overlay(existing.get(k), v) for k, v in override.items()}}
+
+            if 'api-keys' in current or 'api-keys' in desired:
+                compatibility = 'openai-compatibility'
+                declared = desired.get('api-keys', {}).copy()
+                overrides = declared.pop(compatibility, [])
+                providers = {**current.get('api-keys', {}), **declared}
+                if not isinstance(overrides, list):
+                    raise ValueError('Invalid provider overrides')
+                if overrides:
+                    entries = providers.get(compatibility, [])
+                    if not isinstance(entries, list):
+                        raise ValueError('Invalid provider list')
+                    entries = entries.copy()
+                    seen = set()
+                    for override in overrides:
+                        name = override.get('name')
+                        if not isinstance(name, str) or not name.strip() or name in seen:
+                            raise ValueError('Invalid or duplicate provider override')
+                        seen.add(name)
+                        matches = [i for i, entry in enumerate(entries) if entry.get('name') == name]
+                        if len(matches) > 1:
+                            raise ValueError('Ambiguous provider override')
+                        if matches:
+                            index = matches[0]
+                            entries[index] = overlay(entries[index], override)
+                        else:
+                            entries.append(override)
+                    providers[compatibility] = entries
+                desired['api-keys'] = providers
 
             # Refuse unexpected credentials rather than silently deleting them as drift.
             def check_removed(old, new):
