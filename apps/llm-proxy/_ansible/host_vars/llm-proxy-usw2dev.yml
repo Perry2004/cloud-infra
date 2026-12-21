@@ -3,7 +3,7 @@ aws_region: us-west-2
 lightsail_instance_name: llm-proxy-usw2dev-1gb
 deployment:
   hostname: llm.perryz.net
-  version: "8.1.31"
+  version: "8.1.33"
   key_policy_release: "0.6.0-pyz.4"
   key_policy_version: "0.6.0"
   quota_exporter_version: "0.1.0"
