@@ -14,14 +14,6 @@ oauth:
   providers:
     antigravity: {sensitive-words: []}
     aistudio: {ws-auth: true}
-# Provision credentials and the static model list on the host, never in Git.
-api-keys:
-  openai-compatibility:
-    - name: OpenRouter
-      prefix: "or"
-      base-url: https://openrouter.ai/api/v1
-      disabled: false
-      priority: -100
 routing:
   strategy: weighted-round-robin
   session-affinity: true
