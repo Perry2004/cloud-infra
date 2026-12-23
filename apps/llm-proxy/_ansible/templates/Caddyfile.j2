@@ -10,17 +10,11 @@
 	}
 	@public_api path /v1 /v1/* /v1beta /v1beta/*
 	handle @public_api {
-		@gemini_stream {
-			method POST
-			path_regexp ^/v1beta/models/gemini-[^/:]+:streamGenerateContent$
-			query alt=sse
-		}
-		reverse_proxy @gemini_stream 127.0.0.1:8317 {
+		reverse_proxy 127.0.0.1:8317 {
 			transport http {
-				response_header_timeout 45s
+				response_header_timeout 1m
 			}
 		}
-		reverse_proxy 127.0.0.1:8317
 	}
 	handle {
 		respond 404
