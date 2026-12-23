@@ -4,5 +4,6 @@ deployment:
   hostname: st.perryz.net
   node_version: 24.24.0-1nodesource1
   version: 1.19.1
+  codex_search_owner: perryz
   extra_import_domains:
     - www.taverncard.com

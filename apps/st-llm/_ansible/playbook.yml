@@ -140,7 +140,52 @@
             creates: "{{ omit if checkout.changed or node.changed else 'node_modules/.package-lock.json' }}"
           notify: Restart SillyTavern
 
+    - name: Install Codex web search for the configured owner
+      when: deployment.codex_search_owner | default('') | length > 0
+      tags: [codex_search]
+      become: true
+      become_user: sillytavern
+      vars:
+        search_extension: /var/lib/sillytavern/data/{{ deployment.codex_search_owner }}/extensions/codex-search
+      block:
+        - name: Audit plugin inventory and bind the owner's current ST secret ID on first install
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/node
+              - --input-type=module
+              - "-"
+              - "{{ deployment.codex_search_owner }}"
+              - "{{ ansible_check_mode | ternary('check', 'apply') }}"
+            stdin: "{{ lookup('ansible.builtin.file', '../codex-search/prepare.mjs') }}"
+            chdir: "{{ app }}"
+          check_mode: false
+          register: search_binding
+          no_log: true
+          changed_when: "'New binding' in search_binding.stdout"
+          notify: Restart SillyTavern
+
+        - name: Install the owner-restricted search plugin
+          ansible.builtin.copy:
+            src: ../codex-search/plugin/index.mjs
+            dest: "{{ app }}/plugins/codex-search/index.mjs"
+            mode: "0600"
+          notify: Restart SillyTavern
+
+        - name: Create the private extension directory
+          ansible.builtin.file:
+            path: "{{ search_extension }}"
+            state: directory
+            mode: "0700"
+
+        - name: Install the search tool only for the configured owner
+          ansible.builtin.copy:
+            src: "../codex-search/extension/{{ item }}"
+            dest: "{{ search_extension }}/{{ item }}"
+            mode: "0600"
+          loop: [index.js, manifest.json]
+
     - name: Manage SillyTavern service configuration
+      tags: [codex_search]
       ansible.builtin.template:
         src: config.yaml.j2
         dest: "{{ config }}"

@@ -171,5 +171,5 @@ gemini:
   enableSystemPromptCache: false
   image:
     personGeneration: allow_adult
-enableServerPlugins: false
+enableServerPlugins: {{ (deployment.codex_search_owner | default('') | length > 0) | ternary('true', 'false') }}
 enableServerPluginsAutoUpdate: false
