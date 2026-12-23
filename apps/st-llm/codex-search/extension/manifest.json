@@ -1,0 +1,9 @@
+{
+    "display_name": "CPA web search",
+    "loading_order": 100,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "author": "cloud-infra",
+    "version": "1.0.2"
+}
