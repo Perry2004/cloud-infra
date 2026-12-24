@@ -43,3 +43,8 @@ plugins:
       state_file: /var/lib/cliproxyapi/cpa-key-policy-state.json
       store:
         version: "{{ deployment.key_policy_version }}"
+    opencode-session-mapper:
+      enabled: true
+      priority: 1
+      store:
+        version: "{{ deployment.opencode_session_mapper_version }}"

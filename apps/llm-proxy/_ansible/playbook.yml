@@ -11,6 +11,9 @@
       - url: https://github.com/Perry2004/cpa-plugin-key-policy/releases/download/v{{ deployment.key_policy_release }}
         asset: cpa-key-policy_{{ deployment.key_policy_release }}_linux_amd64.zip
         member: cpa-key-policy.so
+      - url: https://github.com/ahoo/cpa-plugin-opencode-session-mapper/releases/download/v{{ deployment.opencode_session_mapper_version }}
+        asset: opencode-session-mapper_{{ deployment.opencode_session_mapper_version }}_linux_amd64.zip
+        member: opencode-session-mapper.so
       - url: https://github.com/Perry2004/cpa-quota-exporter/releases/download/{{ deployment.quota_exporter_version }}
         asset: "{{ quota_exporter_asset }}"
     quota_exporter_asset: cpa-quota-exporter-{{ deployment.quota_exporter_version }}-linux-amd64
@@ -80,7 +83,7 @@
                 plugins = current.get('plugins', {})
                 keep(plugins, desired['plugins'], 'store-auth', 'auth-revision')
                 configs = plugins.get('configs', {})
-                if configs.keys() - {'cpa-key-policy'}:
+                if configs.keys() - {'cpa-key-policy', 'opencode-session-mapper'}:
                     raise ValueError('Unrecognized plugin')
                 keep(configs.get('cpa-key-policy', {}), desired['plugins']['configs']['cpa-key-policy'],
                      'keys', 'aliases', 'classify', 'usage')
@@ -249,6 +252,17 @@
       ansible.builtin.copy:
         src: "{{ cache }}/cpa-key-policy.so"
         dest: "{{ plugins }}/linux/amd64/cpa-key-policy-v{{ deployment.key_policy_version }}.so"
+        remote_src: true
+        mode: "0644"
+      when: not ansible_check_mode
+      notify: Restart CLIProxyAPI
+
+    - name: Install opencode session mapper under its runtime version
+      become: true
+      become_user: cliproxy
+      ansible.builtin.copy:
+        src: "{{ cache }}/opencode-session-mapper.so"
+        dest: "{{ plugins }}/linux/amd64/opencode-session-mapper-v{{ deployment.opencode_session_mapper_version }}.so"
         remote_src: true
         mode: "0644"
       when: not ansible_check_mode
