@@ -16,7 +16,12 @@
         member: opencode-session-mapper.so
       - url: https://github.com/Perry2004/cpa-quota-exporter/releases/download/{{ deployment.quota_exporter_version }}
         asset: "{{ quota_exporter_asset }}"
+      - url: https://github.com/Perry2004/cpa-quota-exporter/releases/download/{{ deployment.quota_exporter_version }}
+        asset: "{{ quota_web_asset }}"
     quota_exporter_asset: cpa-quota-exporter-{{ deployment.quota_exporter_version }}-linux-amd64
+    quota_web_asset: cpa-quota-exporter-{{ deployment.quota_exporter_version }}-web.tar.gz
+    quota_web_root: /var/www/llm-quota
+    quota_web_releases: /var/www/llm-quota-releases
     plugins: /var/lib/cliproxyapi/plugins
     cache: /var/cache/cliproxyapi
 
@@ -176,6 +181,7 @@
         - /etc/systemd/journald.conf.d
         - /etc/systemd/system/cliproxyapi.service.d
         - /opt/cliproxyapi
+        - "{{ quota_web_releases }}"
         - "{{ cache }}"
 
     - name: Use UTC for scheduled maintenance
@@ -313,6 +319,77 @@
         mode: "0644"
       notify: Restart quota exporter
 
+    - name: Install the quota web UI atomically
+      ansible.builtin.command:
+        argv:
+          - /usr/bin/python3
+          - -I
+          - -c
+          - |
+            import hashlib, os, shutil, sys, tarfile, tempfile
+            from pathlib import Path
+
+            archive = Path(sys.argv[1])
+            releases_dir = Path(sys.argv[2])
+            link_path = Path(sys.argv[3])
+            version = sys.argv[4]
+
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()[:16]
+            target = releases_dir / f'{version}-{digest}'
+
+            if link_path.is_symlink() and link_path.resolve() == target.resolve() and target.is_dir():
+                sys.exit(0)
+
+            if not target.is_dir():
+                stage = Path(tempfile.mkdtemp(prefix='.stage-', dir=releases_dir))
+                try:
+                    with tarfile.open(archive, 'r:gz') as tf:
+                        tf.extractall(stage, filter='data')
+                    if not (stage / 'index.html').is_file():
+                        raise ValueError('Missing index.html in web archive')
+                    for root, dirs, files in os.walk(stage):
+                        os.chown(root, 0, 0)
+                        os.chmod(root, 0o755)
+                        for d in dirs:
+                            p = Path(root) / d
+                            if not p.is_symlink():
+                                os.chown(p, 0, 0)
+                                os.chmod(p, 0o755)
+                        for f in files:
+                            p = Path(root) / f
+                            if not p.is_symlink():
+                                os.chown(p, 0, 0)
+                                os.chmod(p, 0o644)
+                    os.replace(stage, target)
+                except BaseException:
+                    shutil.rmtree(stage, ignore_errors=True)
+                    raise
+
+            tmp_link = link_path.parent / f'.{link_path.name}.tmp.{os.getpid()}'
+            try:
+                os.symlink(target, tmp_link)
+                os.replace(tmp_link, link_path)
+            except BaseException:
+                if tmp_link.is_symlink() or tmp_link.exists():
+                    tmp_link.unlink()
+                raise
+
+            for entry in releases_dir.iterdir():
+                if entry != target and not entry.name.startswith('.stage-'):
+                    if entry.is_dir() and not entry.is_symlink():
+                        shutil.rmtree(entry)
+                    else:
+                        entry.unlink()
+
+            print('changed')
+          - "{{ cache }}/{{ quota_web_asset }}"
+          - "{{ quota_web_releases }}"
+          - "{{ quota_web_root }}"
+          - "{{ deployment.quota_exporter_version }}"
+      when: not ansible_check_mode
+      register: quota_web_install
+      changed_when: quota_web_install.stdout == 'changed'
+
     - name: Install daily request log cleanup
       ansible.builtin.template:
         src: "{{ item }}.j2"
@@ -371,6 +448,21 @@
       ansible.builtin.uri:
         url: https://{{ deployment.hostname }}/v1/models
         status_code: 401
+        follow_redirects: none
+        use_netrc: false
+        use_proxy: false
+        timeout: 5
+      retries: 30
+      delay: 4
+      check_mode: false
+      no_log: true
+
+    - name: Verify the quota web UI over HTTPS
+      delegate_to: localhost
+      become: false
+      ansible.builtin.uri:
+        url: https://{{ deployment.hostname }}/quota/
+        status_code: 200
         follow_redirects: none
         use_netrc: false
         use_proxy: false
