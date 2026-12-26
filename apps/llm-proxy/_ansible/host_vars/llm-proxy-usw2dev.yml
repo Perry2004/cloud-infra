@@ -7,5 +7,5 @@ deployment:
   key_policy_release: "0.6.0-pyz.4"
   key_policy_version: "0.6.0"
   opencode_session_mapper_version: "0.3.2"
-  quota_exporter_version: "0.3.0"
+  quota_exporter_version: "0.4.0"
   caddy_version: "2.11.9"
