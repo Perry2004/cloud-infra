@@ -28,6 +28,17 @@ variable "subdomain_name" {
   default     = "llm"
 }
 
+variable "origin_subdomain_name" {
+  description = "Origin subdomain pointed directly at the Lightsail instance behind CloudFront"
+  type        = string
+  default     = "llm-origin"
+}
+
+variable "quota_dashboard_github_oidc_subject" {
+  description = "Exact GitHub OIDC sub claim permitted to deploy the quota dashboard"
+  type        = string
+}
+
 variable "lightsail_blueprint_id" {
   description = "Lightsail operating-system blueprint"
   type        = string

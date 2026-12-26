@@ -51,7 +51,7 @@ resource "aws_lightsail_instance_public_ports" "proxy" {
   }
 }
 
-resource "aws_route53_record" "proxy_ipv4" {
+resource "aws_route53_record" "origin_ipv4" {
   zone_id = var.route53_hosted_zone
   name    = var.hostname
   type    = "A"
@@ -59,7 +59,7 @@ resource "aws_route53_record" "proxy_ipv4" {
   records = [aws_lightsail_static_ip.proxy.ip_address]
 }
 
-resource "aws_route53_record" "proxy_ipv6" {
+resource "aws_route53_record" "origin_ipv6" {
   zone_id = var.route53_hosted_zone
   name    = var.hostname
   type    = "AAAA"

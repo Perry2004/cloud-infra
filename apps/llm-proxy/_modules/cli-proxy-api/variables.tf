@@ -24,7 +24,7 @@ variable "lightsail_bundle" {
 }
 
 variable "hostname" {
-  description = "Public hostname served by Caddy"
+  description = "Origin hostname pointed directly at the Lightsail instance"
   type        = string
 }
 

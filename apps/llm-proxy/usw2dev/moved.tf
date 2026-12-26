@@ -22,3 +22,13 @@ moved {
   from = aws_route53_record.proxy_ipv6
   to   = module.cli_proxy_api.aws_route53_record.proxy_ipv6
 }
+
+moved {
+  from = module.cli_proxy_api.aws_route53_record.proxy_ipv4
+  to   = module.quota_dashboard.aws_route53_record.llm_proxy_alias
+}
+
+moved {
+  from = module.cli_proxy_api.aws_route53_record.proxy_ipv6
+  to   = module.quota_dashboard.aws_route53_record.llm_proxy_alias_ipv6
+}
