@@ -1,0 +1,5 @@
+- Organize each application under `apps/<app>/` using the standard layout:
+  - `_modules/<module_name>/`: Reusable, environment-agnostic Terraform modules rather than defining resources directly in environment directories. Each module must have at minimum `main.tf`, `variables.tf`, `versions.tf`, and `outputs.tf`; split `main.tf` into clearly named files (e.g., `dns.tf`, `s3.tf`) when the infrastructure is complex.
+  - `<env>/` (e.g., `usw2dev/`): Thin Terraform workspace roots (`main.tf` calling `../_modules/<module_name>`, plus `providers.tf`, `remote_backend.tf`, `remote_states.tf`, `variables.tf`, `terraform.auto.tfvars`, and `outputs.tf`), registered in `workspace/datasource/workspaces.yml` with `trigger_patterns` covering `apps/<app>/_modules/**`.
+  - `_ansible/`: Service-specific Ansible playbooks, `host_vars/`, and `templates/`, keeping `scripts/ci/` and `.github/workflows/ansible.yml` service-agnostic.
+- Place `variable`, `output`, `moved`, and `removed` blocks in their own dedicated files (`variables.tf`, `outputs.tf`, `moved.tf`, `removed.tf`).
