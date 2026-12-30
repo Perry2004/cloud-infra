@@ -51,10 +51,14 @@ def discover():
         ):
             raise ValueError(f"invalid or duplicate working directory for {name}")
         workdir = ROOT / directory
-        if not workdir.is_dir() or workdir.resolve() != workdir:
-            raise ValueError(f"missing or linked working directory for {name}")
+        if workdir.is_symlink() or workdir.resolve() != workdir:
+            raise ValueError(f"linked working directory for {name}")
         names.add(name)
         directories.add(directory)
+        if not workdir.exists():
+            continue
+        if not workdir.is_dir():
+            raise ValueError(f"non-directory working directory for {name}")
         if not directory.startswith("apps/"):
             continue
 
