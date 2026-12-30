@@ -4,7 +4,7 @@ lightsail_instance_name: llm-proxy-usw2dev-1gb
 deployment:
   hostname: llm.perryz.net
   version: "8.1.40"
-  key_policy_release: "0.6.0-pyz.4"
+  key_policy_release: "0.6.0-pyz.5"
   key_policy_version: "0.6.0"
   opencode_session_mapper_version: "0.3.2"
   quota_exporter_version: "0.4.0"
