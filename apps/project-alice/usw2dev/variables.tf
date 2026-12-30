@@ -23,9 +23,9 @@ variable "subdomain_name" {
 }
 
 variable "github_repo" {
-  description = "GitHub repository allowed to assume the deploy OIDC role (owner/repo)"
+  description = "GitHub repository identifier allowed to assume the deploy OIDC role (owner/repo or immutable owner@owner_id/repo@repo_id)"
   type        = string
-  default     = "Perry2004/project-alice"
+  default     = "Perry2004@69716263/project-alice@1503902366"
 }
 
 variable "github_branch" {
